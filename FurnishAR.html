@@ -2330,6 +2330,25 @@
       font-family: 'Syne', sans-serif;
       margin-top: .5rem
     }
+    .detected-badge {
+      font-size: 0.75rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      margin-left: 6px;
+      font-weight: 500;
+    }
+    .detected-badge.loading {
+      background: var(--surface);
+      color: var(--text2);
+    }
+    .detected-badge.success {
+      background: rgba(79, 209, 165, 0.15);
+      color: var(--accent);
+    }
+    .detected-badge.error {
+      background: rgba(240, 107, 107, 0.15);
+      color: var(--red);
+    }
   </style>
 </head>
 
@@ -2573,11 +2592,7 @@
         <h2 class="section-title">Generate your 3D model</h2>
       </div>
 
-      <!-- TAB NAV -->
-      <div class="tab-nav">
-        <button class="tab-btn active" onclick="switchTab('reconstruct',this)">3D Reconstruction</button>
-        <button class="tab-btn" onclick="switchTab('room',this)">Place in Room</button>
-      </div>
+
 
       <!-- TAB: 3D RECONSTRUCTION -->
       <div class="tab-panel active" id="tab-reconstruct">
@@ -2609,6 +2624,14 @@
             <div class="sidebar-section">
               <div class="sidebar-title">Settings</div>
 
+              <!-- Detected Category -->
+              <div class="field">
+                <label>Detected Category <span id="detected-badge" class="detected-badge" style="display:none"></span></label>
+                <div style="display: flex; align-items: center; background: var(--bg3); padding: 8px 12px; border-radius: var(--r2); border: 1px solid var(--border);">
+                  <span id="detected-text" style="color: var(--text); font-size: 0.85rem; text-transform: capitalize;">None</span>
+                </div>
+              </div>
+
               <!-- Pipeline mode -->
               <div class="field">
                 <label>Pipeline mode</label>
@@ -2634,18 +2657,7 @@
                 <div class="mode-hint" id="mode-hint">Direct reconstruction — one object in frame.</div>
               </div>
 
-              <div class="field">
-                <label>Furniture category</label>
-                <select id="category">
-                  <option value="chair">Chair</option>
-                  <option value="sofa">Sofa / Couch</option>
-                  <option value="table">Table</option>
-                  <option value="cabinet">Cabinet / Wardrobe</option>
-                  <option value="bed">Bed</option>
-                  <option value="lamp">Lamp</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
+
               <div class="field">
                 <label>Mesh resolution</label>
                 <div class="range-row">
@@ -2663,9 +2675,13 @@
                   <span class="color-label" id="color-label">#4FD1A5</span>
                 </div>
               </div>
-              <div class="toggle-row" id="bg-toggle-row">
+              <div class="toggle-row">
                 <span>Remove background</span>
                 <div class="tog on" id="tog-bg"></div>
+              </div>
+              <div class="toggle-row">
+                <span>Bake Texture (Slower but better AR)</span>
+                <div class="tog on" id="tog-bake"></div>
               </div>
               <div class="toggle-row">
                 <span>Wireframe overlay</span>
@@ -2692,29 +2708,6 @@
                 </svg>
                 Generate 3D Model
               </button>
-              <div id="stats-wrap" style="display:none">
-                <div class="stats-card">
-                  <div class="stats-row">
-                    <div class="stat-item">
-                      <div class="stat-v" id="sv-verts">—</div>
-                      <div class="stat-l">Vertices</div>
-                    </div>
-                    <div class="stat-item">
-                      <div class="stat-v" id="sv-faces">—</div>
-                      <div class="stat-l">Faces</div>
-                    </div>
-                    <div class="stat-item">
-                      <div class="stat-v" id="sv-time">—</div>
-                      <div class="stat-l">Time</div>
-                    </div>
-                    <div class="stat-item">
-                      <div class="stat-v" id="sv-score">—</div>
-                      <div class="stat-l">F-Score</div>
-                    </div>
-                  </div>
-                  <div class="mode-badge demo" id="mode-badge">Demo mesh</div>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -2782,7 +2775,7 @@
                 <span class="ar-badge">NEW</span>
               </h4>
               <model-viewer class="ar-model-viewer" id="ar-model-viewer" ar ar-modes="webxr scene-viewer quick-look"
-                camera-controls auto-rotate shadow-intensity="1" exposure="1" orientation="0deg -90deg 0deg"
+                camera-controls auto-rotate shadow-intensity="1" exposure="0.75" environment-image="neutral" orientation="0deg -90deg 0deg"
                 style="--progress-bar-color:var(--accent)"
                 alt="Reconstructed furniture">
                 <button slot="ar-button" style="
@@ -2817,124 +2810,7 @@
       </div>
 
       <!-- TAB: PLACE IN ROOM -->
-      <div class="tab-panel" id="tab-room">
-        <div class="room-layout">
-          <div class="app-sidebar">
 
-            <div class="sidebar-section">
-              <div class="sidebar-title">Furniture source</div>
-
-              <!-- Use 3D Model button -->
-              <button class="use3d-btn" id="use3d-btn" onclick="use3DModel()">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 2L2 7l10 5 10-5-10-5z" />
-                  <path d="M2 17l10 5 10-5" />
-                  <path d="M2 12l10 5 10-5" />
-                </svg>
-                Use Generated 3D Model
-                <span class="use3d-badge" id="use3d-badge">No model yet</span>
-              </button>
-
-              <div class="room-or">— or upload a photo —</div>
-
-              <div class="upload-zone" id="room-furn-zone">
-                <input type="file" id="room-furn-input" accept="image/*" />
-                <div class="upload-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <rect x="3" y="3" width="18" height="18" rx="2" />
-                    <circle cx="8.5" cy="8.5" r="1.5" />
-                    <polyline points="21 15 16 10 5 21" />
-                  </svg>
-                </div>
-                <h4>Upload furniture</h4>
-                <p>Any angle, any background</p>
-              </div>
-              <div id="furn-preview" style="display:none;margin-top:.6rem;border-radius:6px;overflow:hidden">
-                <img id="furn-img" style="width:100%;max-height:100px;object-fit:cover" src="" alt="" />
-              </div>
-              <!-- active source indicator -->
-              <div id="furn-source-label"
-                style="display:none;margin-top:.5rem;font-size:.7rem;color:var(--accent);letter-spacing:.04em"></div>
-            </div>
-
-            <div class="sidebar-section">
-              <div class="sidebar-title">Room photo</div>
-              <div class="upload-zone" id="room-bg-zone">
-                <input type="file" id="room-bg-input" accept="image/*" />
-                <div class="upload-icon">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
-                    <polyline points="9 22 9 12 15 12 15 22" />
-                  </svg>
-                </div>
-                <h4>Upload room</h4>
-                <p>Living room, bedroom, office…</p>
-              </div>
-              <div id="room-preview" style="display:none;margin-top:.6rem;border-radius:6px;overflow:hidden">
-                <img id="room-img" style="width:100%;max-height:100px;object-fit:cover" src="" alt="" />
-              </div>
-            </div>
-
-            <div class="sidebar-section">
-              <div class="sidebar-title">Position</div>
-              <div class="field">
-                <label>Size <span id="scale-val" style="color:var(--accent)">35%</span></label>
-                <input type="range" id="r-scale" min="10" max="70" step="1" value="35" />
-              </div>
-              <div class="field">
-                <label>Left / Right <span id="rx-val" style="color:var(--accent)">50%</span></label>
-                <input type="range" id="r-x" min="0" max="100" step="1" value="50" />
-              </div>
-              <div class="field">
-                <label>Floor position <span id="ry-val" style="color:var(--accent)">78%</span></label>
-                <input type="range" id="r-y" min="10" max="100" step="1" value="78" />
-              </div>
-              <div class="field">
-                <label>Rotation <span id="rot-val" style="color:var(--accent)">0°</span></label>
-                <input type="range" id="r-rot" min="-180" max="180" step="1" value="0" />
-              </div>
-              <button class="gen-btn" id="room-btn" style="margin-top:.5rem" onclick="placeInRoom()">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <circle cx="8.5" cy="8.5" r="1.5" />
-                  <polyline points="21 15 16 10 5 21" />
-                </svg>
-                Place in Room
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div
-              style="background:#060810;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;min-height:400px;display:flex;align-items:center;justify-content:center;position:relative"
-              id="room-result-wrap">
-              <div style="text-align:center;color:var(--text3)">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"
-                  style="opacity:.2;margin-bottom:.75rem">
-                  <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
-                </svg>
-                <p style="font-size:.8rem;letter-spacing:.04em">Choose a furniture source and upload a room photo</p>
-              </div>
-              <canvas id="room-canvas"
-                style="display:none;width:100%;height:auto;border-radius:var(--r);cursor:grab"></canvas>
-              <div id="room-drag-hint"
-                style="display:none;position:absolute;top:10px;left:50%;transform:translateX(-50%);font-size:.65rem;color:var(--text3);letter-spacing:.05em;pointer-events:none;white-space:nowrap;background:rgba(6,8,16,0.7);padding:4px 12px;border-radius:100px;backdrop-filter:blur(4px)">
-                Drag to move · Scroll to rotate</div>
-            </div>
-            <div style="margin-top:.75rem;display:flex;justify-content:flex-end">
-              <button class="exp-btn primary" id="room-dl" aria-disabled="true" onclick="downloadRoom()"
-                style="font-size:.8rem">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                Save Image
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
     </div>
     </div>
@@ -3448,46 +3324,41 @@
           <h4>The Team</h4>
           <div class="about-team">
             <div class="team-card">
-              <div class="team-avatar" style="background:#4FD1A5">M</div>
+              <div class="team-avatar" style="background:#4FD1A5">Z</div>
               <div>
-                <div class="team-name">Maria</div>
-                <div class="team-role">Frontend & UX</div>
+                <div class="team-name">Ziad Saeed</div>
               </div>
             </div>
             <div class="team-card">
-              <div class="team-avatar" style="background:#E8C97A">A</div>
+              <div class="team-avatar" style="background:#E8C97A">M</div>
               <div>
-                <div class="team-name">Ahmed</div>
-                <div class="team-role">AI / TripoSR</div>
+                <div class="team-name">Mostafa Faheem</div>
               </div>
             </div>
             <div class="team-card">
-              <div class="team-avatar" style="background:#A78BFA">S</div>
+              <div class="team-avatar" style="background:#A78BFA">A</div>
               <div>
-                <div class="team-name">Sara</div>
-                <div class="team-role">Backend & API</div>
+                <div class="team-name">Ahmed Essam</div>
               </div>
             </div>
             <div class="team-card">
-              <div class="team-avatar" style="background:#38BDF8">O</div>
+              <div class="team-avatar" style="background:#38BDF8">M</div>
               <div>
-                <div class="team-name">Omar</div>
-                <div class="team-role">3D Pipeline</div>
+                <div class="team-name">Mariam Ahmed</div>
               </div>
             </div>
-          </div>
-        </div>
-        <div class="about-section">
-          <h4>Tech Stack</h4>
-          <div class="about-stack">
-            <span class="stack-pill">TripoSR</span>
-            <span class="stack-pill">PyTorch</span>
-            <span class="stack-pill">FastAPI</span>
-            <span class="stack-pill">Three.js</span>
-            <span class="stack-pill">rembg</span>
-            <span class="stack-pill">Trimesh</span>
-            <span class="stack-pill">Gradio</span>
-            <span class="stack-pill">Python 3.10</span>
+            <div class="team-card">
+              <div class="team-avatar" style="background:#F472B6">M</div>
+              <div>
+                <div class="team-name">Mariam Khaled</div>
+              </div>
+            </div>
+            <div class="team-card">
+              <div class="team-avatar" style="background:#FBBF24">A</div>
+              <div>
+                <div class="team-name">Arwa Abozlima</div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="about-section">
@@ -3737,8 +3608,40 @@
         uploadZone.style.display = 'none';
         document.getElementById('gen-btn').disabled = false;
         window._uploadedFile = file;
+        
+        // Auto-classify
+        classifyImage(file);
       };
       reader.readAsDataURL(file);
+    }
+
+    async function classifyImage(file) {
+      const badge = document.getElementById('detected-badge');
+      const text = document.getElementById('detected-text');
+      if(!badge || !text) return;
+      
+      badge.className = 'detected-badge loading';
+      badge.textContent = 'Detecting...';
+      badge.style.display = 'inline-block';
+      text.textContent = 'Detecting...';
+      
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('http://localhost:8000/classify', { method: 'POST', body: fd });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        
+        badge.className = 'detected-badge success';
+        badge.textContent = 'Detected';
+        text.textContent = data.category || data.label || 'Unknown';
+        
+        window.detectedCat = (data.category || data.label || 'chair').toLowerCase();
+      } catch (err) {
+        badge.className = 'detected-badge error';
+        badge.textContent = 'Failed';
+        text.textContent = 'Manual selection required';
+      }
     }
 
     function resetUpload() {
@@ -3866,10 +3769,9 @@
         await delay(200);
         const fd = new FormData();
         fd.append('file', croppedFile);
-        fd.append('category', 'auto');
         fd.append('resolution', document.getElementById('resolution').value);
         fd.append('remove_bg', 'true');
-        fd.append('texture_res', '2048');
+        fd.append('bake_texture', document.getElementById('tog-bake').classList.contains('on'));
         setProg(45, 'Running TripoSR + LoRA inference…', 'Step 3 of 5');
         const res = await fetch(API + '/reconstruct', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
         if (!res.ok) throw new Error('Reconstruct failed');
@@ -3886,20 +3788,6 @@
       meshData = data;
       const color = document.getElementById('mesh-color').value;
       loadMesh(data.vertices, data.faces, color, data.vertex_colors);
-
-      // Update stats
-      document.getElementById('sv-verts').textContent = (data.n_vertices || 0).toLocaleString();
-      document.getElementById('sv-faces').textContent = (data.n_faces || 0).toLocaleString();
-      document.getElementById('sv-time').textContent = (data.time_sec || '?') + 's';
-      document.getElementById('sv-score').textContent =
-        data.confidence ? (data.confidence * 100).toFixed(0) + '%' : SCORES[data.category] || '75%';
-
-      const badge = document.getElementById('mode-badge');
-      badge.className = 'mode-badge ' + (data.demo ? 'demo' : 'real');
-      badge.textContent = data.demo
-        ? 'Demo mesh — connect Python backend for real TripoSR'
-        : 'Real TripoSR + LoRA · Auto-classified: ' + (data.category || '—').toUpperCase();
-      document.getElementById('stats-wrap').style.display = 'block';
 
       // Enable exports
       document.getElementById('exp-obj').setAttribute('aria-disabled', 'false');
@@ -3958,6 +3846,7 @@
         fd.append('category', 'auto');
         fd.append('resolution', document.getElementById('resolution').value);
         fd.append('remove_bg', document.getElementById('tog-bg').classList.contains('on'));
+        fd.append('bake_texture', document.getElementById('tog-bake').classList.contains('on'));
         setProg(35, 'Running TripoSR inference…', 'Step 2 of 4');
         const res = await fetch(API + '/reconstruct', { method: 'POST', body: fd, signal: AbortSignal.timeout(600000) });
         if (!res.ok) throw new Error('API error');
@@ -3966,22 +3855,13 @@
       } catch (e) {
         setProg(45, 'Generating demo mesh…', 'Step 2 of 4');
         await delay(700);
-        const cat = document.getElementById('category').value;
+        const cat = window.detectedCat || 'chair';
         data = demoMesh(cat);
         setProg(80, 'Building viewer…', 'Step 3 of 4');
       }
       await delay(300);
       meshData = data;
       loadMesh(data.vertices, data.faces, color, data.vertex_colors);
-      document.getElementById('sv-verts').textContent = (data.n_vertices || 0).toLocaleString();
-      document.getElementById('sv-faces').textContent = (data.n_faces || 0).toLocaleString();
-      document.getElementById('sv-time').textContent = (data.time_sec || '?') + 's';
-      document.getElementById('sv-score').textContent =
-        data.confidence ? (data.confidence * 100).toFixed(0) + '%' : SCORES[data.category || 'chair'] || '75%';
-      const badge = document.getElementById('mode-badge');
-      badge.className = 'mode-badge ' + (data.demo ? 'demo' : 'real');
-      badge.textContent = data.demo ? 'Demo mesh — connect Python backend' : 'Real TripoSR reconstruction';
-      document.getElementById('stats-wrap').style.display = 'block';
       document.getElementById('exp-obj').setAttribute('aria-disabled', 'false');
       document.getElementById('exp-obj').style.opacity = '1';
       document.getElementById('exp-obj').style.pointerEvents = '';
@@ -4052,139 +3932,12 @@
       toast('OBJ file downloaded');
     }
 
-    // ─── ROOM PLACEMENT ───────────────────────────────────────────────────────────
-    let furnishImg = null, roomBgImg = null;
 
-    function setupRoomUpload(inputId, previewId, imgId, callback) {
-      const input = document.getElementById(inputId);
-      input.addEventListener('change', () => {
-        if (!input.files[0]) return;
-        const reader = new FileReader();
-        reader.onload = e => {
-          document.getElementById(imgId).src = e.target.result;
-          document.getElementById(previewId).style.display = 'block';
-          callback(e.target.result);
-        };
-        reader.readAsDataURL(input.files[0]);
-      });
-    }
-
-    setupRoomUpload('room-furn-input', 'furn-preview', 'furn-img', src => {
-      // Reset 3D button since user is now using a photo
-      document.getElementById('use3d-btn').classList.remove('active');
-      document.getElementById('use3d-badge').textContent = solidMesh ? 'Ready — click to use' : 'No model yet';
-      document.getElementById('furn-source-label').style.display = 'none';
-
-      // Show original as preview
-      furnishImg = new Image();
-      furnishImg.src = src;
-      furnishImg.onload = () => tryRoom();
-
-      // Then send to backend to remove background — use the transparent version for compositing
-      const input = document.getElementById('room-furn-input');
-      if (!input.files[0]) return;
-      const fd = new FormData();
-      fd.append('file', input.files[0]);
-      const previewEl = document.getElementById('furn-preview');
-      // Show a small loading indicator on the preview
-      previewEl.style.opacity = '0.5';
-      previewEl.title = 'Removing background…';
-      fetch('http://localhost:8000/remove-bg', { method: 'POST', body: fd })
-        .then(r => { if (!r.ok) throw new Error('bg removal failed'); return r.blob(); })
-        .then(blob => {
-          const url = URL.createObjectURL(blob);
-          const cleaned = new Image();
-          cleaned.onload = () => {
-            furnishImg = cleaned;   // replace with transparent version
-            previewEl.style.opacity = '1';
-            previewEl.title = 'Background removed ✓';
-            document.getElementById('furn-img').src = url;
-            tryRoom();
-            toast('Background removed ✓');
-          };
-          cleaned.src = url;
-        })
-        .catch(() => {
-          // backend not available or failed — just use original image
-          previewEl.style.opacity = '1';
-          previewEl.title = '';
-          toast('Could not remove background — using original image', 'err');
-        });
-    });
-    setupRoomUpload('room-bg-input', 'room-preview', 'room-img', src => {
-      roomBgImg = new Image(); roomBgImg.src = src;
-      roomBgImg.onload = () => tryRoom();
-    });
-
-    ['r-scale', 'r-x', 'r-y'].forEach(id => {
-      document.getElementById(id).addEventListener('input', function () {
-        const labels = {
-          'r-scale': 'scale-val', 'r-x': 'rx-val', 'r-y': 'ry-val'
-        };
-        document.getElementById(labels[id]).textContent = this.value + '%';
-        tryRoom();
-      });
-    });
-    document.getElementById('r-rot').addEventListener('input', function () {
-      document.getElementById('rot-val').textContent = this.value + '°';
-      tryRoom();
-    });
-
-    function tryRoom() { if (furnishImg && roomBgImg) placeInRoom(); }
-
-    function placeInRoom() {
-      if (!furnishImg || !roomBgImg) { toast('Upload both photos first', 'err'); return; }
-      const canvas = document.getElementById('room-canvas');
-      const W = 1200, H = 800;
-      canvas.width = W; canvas.height = H;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(roomBgImg, 0, 0, W, H);
-      const scale = parseFloat(document.getElementById('r-scale').value) / 100;
-      const xPos = parseFloat(document.getElementById('r-x').value) / 100;
-      const yPos = parseFloat(document.getElementById('r-y').value) / 100;
-      const rot = parseFloat(document.getElementById('r-rot').value) * Math.PI / 180;
-      const fw = Math.round(W * scale);
-      const fh = Math.round(furnishImg.height * (fw / furnishImg.width));
-      const px = Math.round(W * xPos - fw / 2);
-      const py = Math.round(H * yPos - fh);
-      const cx = px + fw / 2, cy = py + fh / 2;
-      // shadow
-      ctx.save();
-      ctx.globalAlpha = 0.25;
-      ctx.filter = 'blur(18px)';
-      ctx.fillStyle = '#000';
-      ctx.translate(cx, py + fh - 4);
-      ctx.rotate(rot);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, fw * 0.45, fh * 0.06, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      // draw furniture with rotation
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(rot);
-      ctx.drawImage(furnishImg, -fw / 2, -fh / 2, fw, fh);
-      ctx.restore();
-      document.getElementById('room-result-wrap').querySelector('div').style.display = 'none';
-      canvas.style.display = 'block';
-      document.getElementById('room-drag-hint').style.display = 'block';
-      document.getElementById('room-dl').setAttribute('aria-disabled', 'false');
-      document.getElementById('room-dl').style.opacity = '1';
-      document.getElementById('room-dl').style.pointerEvents = '';
-    }
-
-    function downloadRoom() {
-      const canvas = document.getElementById('room-canvas');
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/jpeg', 0.92);
-      a.download = 'furnishar_room_preview.jpg';
-      a.click();
-      toast('Room preview saved');
-    }
 
     // ─── CONTROLS ─────────────────────────────────────────────────────────────────
     document.getElementById('resolution').addEventListener('input', function () { document.getElementById('res-val').textContent = this.value; });
     document.getElementById('tog-bg').addEventListener('click', function () { this.classList.toggle('on'); });
+    document.getElementById('tog-bake').addEventListener('click', function () { this.classList.toggle('on'); });
     document.getElementById('tog-wire').addEventListener('click', function () {
       this.classList.toggle('on');
       if (wireMesh) wireMesh.visible = this.classList.contains('on');
@@ -4222,61 +3975,7 @@
     // sync color picker click through swatch
     document.getElementById('color-swatch').addEventListener('click', () => document.getElementById('mesh-color').click());
 
-    // ─── USE 3D MODEL IN ROOM ─────────────────────────────────────────────────────
-    function use3DModel() {
-      if (!solidMesh) {
-        toast('Generate a 3D model first in the Reconstruction tab', 'err');
-        return;
-      }
 
-      // Snapshot the Three.js canvas with transparent background
-      // Temporarily set transparent bg, render, restore
-      const origClearColor = renderer.getClearColor(new THREE.Color());
-      const origAlpha = renderer.getClearAlpha();
-      renderer.setClearColor(0x000000, 0);   // transparent
-      renderer.render(scene, camera);
-      const dataURL = renderer.domElement.toDataURL('image/png');
-      renderer.setClearColor(origClearColor, origAlpha);   // restore
-
-      // Load the snapshot as the furniture image
-      const img = new Image();
-      img.onload = () => {
-        furnishImg = img;
-        // Show in preview
-        document.getElementById('furn-img').src = dataURL;
-        document.getElementById('furn-preview').style.display = 'block';
-        // Mark the button as active
-        document.getElementById('use3d-btn').classList.add('active');
-        document.getElementById('use3d-badge').textContent = 'Active ✓';
-        // Show source label
-        const lbl = document.getElementById('furn-source-label');
-        lbl.textContent = '✓ Using 3D model snapshot';
-        lbl.style.display = 'block';
-        tryRoom();
-        toast('3D model loaded into room placement!');
-      };
-      img.src = dataURL;
-    }
-
-    // Keep 3D button state fresh when switching to room tab
-    function switchTab(id, btn) {
-      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.getElementById('tab-' + id).classList.add('active');
-      btn.classList.add('active');
-      // Update Use 3D Model button badge
-      if (id === 'room') {
-        const badge = document.getElementById('use3d-badge');
-        const use3dBtn = document.getElementById('use3d-btn');
-        if (solidMesh && !use3dBtn.classList.contains('active')) {
-          badge.textContent = 'Ready — click to use';
-          badge.style.color = 'var(--accent)';
-        } else if (!solidMesh) {
-          badge.textContent = 'No model yet';
-          badge.style.color = '';
-        }
-      }
-    }
 
     // ─── PROGRESS ─────────────────────────────────────────────────────────────────
     function showProgress(v) { document.getElementById('progress-overlay').classList.toggle('show', v); }
@@ -4376,104 +4075,22 @@
 
     // ─── CATEGORY CARD CLICK ─────────────────────────────────────────────────────
     function selectCategory(cat) {
-      document.getElementById('category').value = cat;
       document.getElementById('app-section').scrollIntoView({ behavior: 'smooth' });
-      const sel = document.getElementById('category');
-      sel.style.borderColor = 'var(--accent)';
-      sel.style.boxShadow = '0 0 0 3px rgba(79,209,165,0.15)';
-      setTimeout(() => { sel.style.borderColor = ''; sel.style.boxShadow = ''; }, 1200);
-      toast('Category set to ' + sel.options[sel.selectedIndex].text + ' — upload a photo to generate!');
+      toast('Upload a photo of a ' + cat + ' to generate!');
     }
     function closeDropdown() { document.activeElement.blur(); }
 
     // ─── UTIL ─────────────────────────────────────────────────────────────────────
     const delay = ms => new Promise(r => setTimeout(r, ms));
 
-    // ─── ROOM CANVAS DRAG-TO-MOVE & SCROLL-TO-ROTATE ─────────────────────────────
-    (function () {
-      const rc = document.getElementById('room-canvas');
-      let dragging = false, dragStartX = 0, dragStartY = 0, sliderXStart = 0, sliderYStart = 0;
 
-      rc.addEventListener('mousedown', e => {
-        if (!furnishImg || !roomBgImg) return;
-        dragging = true;
-        rc.style.cursor = 'grabbing';
-        dragStartX = e.clientX;
-        dragStartY = e.clientY;
-        sliderXStart = parseFloat(document.getElementById('r-x').value);
-        sliderYStart = parseFloat(document.getElementById('r-y').value);
-        e.preventDefault();
-      });
-
-      window.addEventListener('mousemove', e => {
-        if (!dragging) return;
-        const rect = rc.getBoundingClientRect();
-        // Map pixel delta to slider percentage: canvas display width maps to 0-100%
-        const dx = (e.clientX - dragStartX) / rect.width * 100;
-        const dy = (e.clientY - dragStartY) / rect.height * 100;
-        const newX = Math.max(0, Math.min(100, sliderXStart + dx));
-        const newY = Math.max(10, Math.min(100, sliderYStart + dy));
-        const sliderX = document.getElementById('r-x');
-        const sliderY = document.getElementById('r-y');
-        sliderX.value = Math.round(newX);
-        sliderY.value = Math.round(newY);
-        document.getElementById('rx-val').textContent = sliderX.value + '%';
-        document.getElementById('ry-val').textContent = sliderY.value + '%';
-        tryRoom();
-      });
-
-      window.addEventListener('mouseup', () => {
-        if (dragging) { dragging = false; rc.style.cursor = 'grab'; }
-      });
-
-      // Touch drag support
-      rc.addEventListener('touchstart', e => {
-        if (!furnishImg || !roomBgImg) return;
-        dragging = true;
-        const t = e.touches[0];
-        dragStartX = t.clientX;
-        dragStartY = t.clientY;
-        sliderXStart = parseFloat(document.getElementById('r-x').value);
-        sliderYStart = parseFloat(document.getElementById('r-y').value);
-      }, { passive: true });
-
-      rc.addEventListener('touchmove', e => {
-        if (!dragging) return;
-        const t = e.touches[0];
-        const rect = rc.getBoundingClientRect();
-        const dx = (t.clientX - dragStartX) / rect.width * 100;
-        const dy = (t.clientY - dragStartY) / rect.height * 100;
-        const newX = Math.max(0, Math.min(100, sliderXStart + dx));
-        const newY = Math.max(10, Math.min(100, sliderYStart + dy));
-        document.getElementById('r-x').value = Math.round(newX);
-        document.getElementById('r-y').value = Math.round(newY);
-        document.getElementById('rx-val').textContent = Math.round(newX) + '%';
-        document.getElementById('ry-val').textContent = Math.round(newY) + '%';
-        tryRoom();
-      }, { passive: true });
-
-      rc.addEventListener('touchend', () => { dragging = false; });
-
-      // Scroll-to-rotate on the room canvas
-      rc.addEventListener('wheel', e => {
-        if (!furnishImg || !roomBgImg) return;
-        e.preventDefault();
-        const slider = document.getElementById('r-rot');
-        let val = parseFloat(slider.value) + (e.deltaY > 0 ? 3 : -3);
-        val = Math.max(-180, Math.min(180, val));
-        slider.value = Math.round(val);
-        document.getElementById('rot-val').textContent = Math.round(val) + '°';
-        tryRoom();
-      });
-    })();
 
     // ─── INIT ─────────────────────────────────────────────────────────────────────
     initThree();
     updateNavAuth();
     document.getElementById('exp-obj').style.opacity = '.3';
     document.getElementById('exp-obj').style.pointerEvents = 'none';
-    document.getElementById('room-dl').style.opacity = '.3';
-    document.getElementById('room-dl').style.pointerEvents = 'none';
+
   </script>
 </body>
 

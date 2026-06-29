@@ -182,6 +182,8 @@ class TSR(BaseModule):
                     ),
                     scene_code,
                 )["density_act"]
+            # torchmcubes requires FP32 density
+            density = density.float()
             v_pos, t_pos_idx = self.isosurface_helper(-(density - threshold))
             v_pos = scale_tensor(
                 v_pos,
@@ -196,6 +198,7 @@ class TSR(BaseModule):
                         v_pos,
                         scene_code,
                     )["color"]
+                    color = color.float()
             mesh = trimesh.Trimesh(
                 vertices=v_pos.cpu().numpy(),
                 faces=t_pos_idx.cpu().numpy(),

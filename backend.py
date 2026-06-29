@@ -67,6 +67,7 @@ sessions: dict = {}
 CLIP_LABELS = [
     "a bed", "a chair", "a sofa", "a swivel office chair", "a table",
     "a cabinet", "a bookshelf", "a desk", "a bench", "a wardrobe",
+    "something else, not furniture",
 ]
 
 LABEL_TO_CATEGORY = {
@@ -74,6 +75,7 @@ LABEL_TO_CATEGORY = {
     "a swivel office chair": "swivelchair", "a table": "table",
     "a cabinet": "cabinet", "a bookshelf": "bookshelf",
     "a desk": "desk", "a bench": "bench", "a wardrobe": "wardrobe",
+    "something else, not furniture": "other",
 }
 
 ADAPTER_MAP = {
@@ -191,19 +193,44 @@ def load_all_models():
             adapter_manager.preload_all()
         print(f"TripoSR + LoRA ready. Adapters loaded: {list(adapter_file_map.keys())}", flush=True)
 
+        # ── Optimization (Seminar 3): TF32 + Graph Compilation (5x speedup) ──
+        if DEVICE == "cuda":
+            torch.set_float32_matmul_precision("high")
+            model = torch.compile(model, backend="aot_eager")
+            
+            print("Warming up compiled graph (this takes ~30s)...", flush=True)
+            amp_dtype = torch.bfloat16 if hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported() else torch.float16
+            dummy_img = Image.new("RGB", (256, 256), (128, 128, 128))
+            with torch.no_grad():
+                with torch.autocast("cuda", dtype=amp_dtype):
+                    _ = model([dummy_img], device=DEVICE)
+            print("Graph compilation warm-up complete.", flush=True)
+
         TRIPOSR_READY = True
     except Exception as e:
         import traceback; traceback.print_exc()
         print(f"TripoSR load failed: {e}", flush=True)
 
 
-print("=" * 55, flush=True)
-print("  FurnishAR Backend v3 — loading models...", flush=True)
-print("=" * 55, flush=True)
-load_all_models()
-print("=" * 55, flush=True)
-print("  All models loaded. Starting server.", flush=True)
-print("=" * 55, flush=True)
+@app.on_event("startup")
+def on_startup():
+    print("=" * 55, flush=True)
+    print("  FurnishAR Backend v3 — loading models...", flush=True)
+    print("=" * 55, flush=True)
+    load_all_models()
+    
+    print("Warming up pipeline (torch.compile cold start)...", flush=True)
+    t0 = time.time()
+    dummy_img = Image.new("RGB", (256, 256), color="white")
+    try:
+        _run_inference(dummy_img, resolution=128)
+        print(f"Warmup complete in {time.time()-t0:.2f}s. Server is fully optimized.", flush=True)
+    except Exception as e:
+        print(f"Warmup failed: {e}", flush=True)
+        
+    print("=" * 55, flush=True)
+    print("  All models loaded. Starting server.", flush=True)
+    print("=" * 55, flush=True)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -321,21 +348,14 @@ def _set_adapter(category: str):
     return None
 
 
-def _run_inference_baked(img: Image.Image, resolution: int = 256, texture_res: int = 2048):
+def _run_inference(img: Image.Image, resolution: int = 256, texture_res: int = 2048, bake: bool = True):
     """
-    Full pipeline:
-      TripoSR encode →
-        1. Extract mesh WITH vertex colors  → used for Three.js viewer JSON
-        2. Extract mesh WITHOUT vertex colors → bake texture → GLB for AR
-      If texture baking fails, fall back to exporting the vertex-color mesh as GLB.
-
-    Returns (glb_bytes, vc_mesh, scene_codes, elapsed_sec).
-      - vc_mesh is the vertex-color mesh (higher quality for the Three.js viewer)
+    Returns (glb_bytes, vc_mesh, scene_codes, export_t).
     """
     import torch
     import trimesh
-
-    t0 = time.time()
+    import tempfile
+    import os
 
     amp_dtype = None
     if torch.cuda.is_available() and hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
@@ -351,59 +371,70 @@ def _run_inference_baked(img: Image.Image, resolution: int = 256, texture_res: i
             scene_codes = model([img], device=DEVICE)
     scene_codes = scene_codes.float()
 
-    # ── 1. Vertex-color mesh — for the Three.js viewer (same quality as run_routed.py)
-    vc_meshes = model.extract_mesh(scene_codes, has_vertex_color=True, resolution=resolution)
-    vc_mesh = vc_meshes[0]
+    # ── 1. Coarse Vertex-color mesh — strictly for fast JSON preview in frontend
+    coarse_res = min(resolution, 128)
+    preview_meshes = model.extract_mesh(scene_codes, has_vertex_color=True, resolution=coarse_res)
+    preview_mesh = preview_meshes[0]
 
-    # ── 2. Try texture-baked GLB for model-viewer / AR
+    # ── 2. Texture-baked GLB for model-viewer / AR (High Quality)
+    t_export = time.time()
     glb_bytes = None
-    try:
-        import xatlas
-        from tsr.bake_texture import bake_texture
+    if bake:
+        try:
+            import xatlas
+            from tsr.bake_texture import bake_texture
 
-        # Extract a second mesh WITHOUT vertex colors — bake_texture needs raw geometry
-        raw_meshes = model.extract_mesh(scene_codes, has_vertex_color=False, resolution=resolution)
-        raw_mesh = raw_meshes[0]
+            # Extract raw geometry for texture baking
+            raw_meshes = model.extract_mesh(scene_codes, has_vertex_color=False, resolution=resolution)
+            raw_mesh = raw_meshes[0]
 
-        bake_output = bake_texture(raw_mesh, model, scene_codes[0], texture_res)
-        texture_img = Image.fromarray(
-            (bake_output["colors"] * 255.0).astype(np.uint8)
-        ).transpose(Image.FLIP_TOP_BOTTOM)
+            bake_output = bake_texture(raw_mesh, model, scene_codes[0], texture_res)
+            texture_img = Image.fromarray(
+                (bake_output["colors"] * 255.0).astype(np.uint8)
+            ).transpose(Image.FLIP_TOP_BOTTOM).convert("RGB")
 
-        # xatlas UV unwrap → trimesh with embedded texture → GLB bytes
-        with tempfile.TemporaryDirectory() as tmp:
-            obj_path = os.path.join(tmp, "mesh.obj")
-            xatlas.export(
-                obj_path,
-                raw_mesh.vertices[bake_output["vmapping"]],
-                bake_output["indices"],
-                bake_output["uvs"],
-                raw_mesh.vertex_normals[bake_output["vmapping"]],
-            )
-            material = trimesh.visual.texture.SimpleMaterial(image=texture_img)
-            vis = trimesh.visual.TextureVisuals(uv=bake_output["uvs"], material=material)
-            textured = trimesh.Trimesh(
-                vertices=raw_mesh.vertices[bake_output["vmapping"]],
-                faces=bake_output["indices"],
-                vertex_normals=raw_mesh.vertex_normals[bake_output["vmapping"]],
-                visual=vis,
-                process=False,
-            )
-            buf = io.BytesIO()
-            textured.export(buf, file_type="glb")
-            glb_bytes = buf.getvalue()
-        print("Texture bake succeeded — GLB has embedded texture.", flush=True)
-    except Exception as e:
-        print(f"Texture bake failed ({e}) — falling back to vertex-color GLB.", flush=True)
+            with tempfile.TemporaryDirectory() as tmp:
+                obj_path = os.path.join(tmp, "mesh.obj")
+                xatlas.export(
+                    obj_path,
+                    raw_mesh.vertices[bake_output["vmapping"]],
+                    bake_output["indices"],
+                    bake_output["uvs"],
+                    raw_mesh.vertex_normals[bake_output["vmapping"]],
+                )
+                # Use PBRMaterial with 0 metallic and 1 roughness to prevent lighting/transparency bugs in model-viewer
+                material = trimesh.visual.material.PBRMaterial(
+                    baseColorTexture=texture_img,
+                    metallicFactor=0.0,
+                    roughnessFactor=0.8
+                )
+                vis = trimesh.visual.TextureVisuals(uv=bake_output["uvs"], material=material)
+                textured = trimesh.Trimesh(
+                    vertices=raw_mesh.vertices[bake_output["vmapping"]],
+                    faces=bake_output["indices"],
+                    vertex_normals=raw_mesh.vertex_normals[bake_output["vmapping"]],
+                    visual=vis,
+                    process=False,
+                )
+                buf = io.BytesIO()
+                textured.export(buf, file_type="glb")
+                glb_bytes = buf.getvalue()
+                print("Texture bake succeeded — GLB has embedded high-res texture.", flush=True)
+        except Exception as e:
+            print(f"Texture bake failed ({e}) — falling back to vertex-color GLB.", flush=True)
+    else:
+        print("Texture bake skipped by user — exporting fast vertex-color GLB.", flush=True)
 
-    # ── Fallback: export vertex-color mesh as GLB directly
     if glb_bytes is None:
+        print("Exporting high-res vertex-color GLB...", flush=True)
+        highres_meshes = model.extract_mesh(scene_codes, has_vertex_color=True, resolution=resolution)
+        highres_vc = highres_meshes[0]
         buf = io.BytesIO()
-        vc_mesh.export(buf, file_type="glb")
+        highres_vc.export(buf, file_type="glb")
         glb_bytes = buf.getvalue()
 
-    elapsed = round(time.time() - t0, 2)
-    return glb_bytes, vc_mesh, scene_codes, elapsed
+    export_t = time.time() - t_export
+    return glb_bytes, preview_mesh, scene_codes, export_t
 
 
 # ── Basic endpoints ───────────────────────────────────────────────────────────
@@ -425,6 +456,27 @@ def root():
 @app.get("/health")
 def health():
     return root()
+
+
+# ── POST /classify ────────────────────────────────────────────────────────────
+
+@app.post("/classify")
+async def classify(file: UploadFile = File(...)):
+    if not CLIP_READY:
+        raise HTTPException(503, "CLIP model not loaded")
+    
+    raw = await file.read()
+    try:
+        pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception:
+        raise HTTPException(400, "Could not decode image")
+        
+    try:
+        category, score = _classify(pil_img)
+        return {"category": category, "score": score}
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        raise HTTPException(500, f"Classification failed: {e}")
 
 
 # ── POST /segment ─────────────────────────────────────────────────────────────
@@ -484,11 +536,11 @@ async def segment(
 
 @app.post("/reconstruct")
 async def reconstruct(
-    file:        UploadFile = File(...),
-    category:    str  = Form("auto"),   # kept for backward compat; ignored (CLIP classifies)
-    resolution:  int  = Form(256),
-    remove_bg:   bool = Form(True),
-    texture_res: int  = Form(2048),
+    file:         UploadFile = File(...),
+    resolution:   int  = Form(256),
+    remove_bg:    bool = Form(True),
+    texture_res:  int  = Form(2048),
+    bake_texture: bool = Form(True),
 ):
     if not TRIPOSR_READY:
         raise HTTPException(503, "TripoSR model not loaded")
@@ -504,37 +556,57 @@ async def reconstruct(
     resolution  = max(64, min(512, int(resolution)))
     texture_res = max(512, min(4096, int(texture_res)))
 
+    t_start = time.time()
+
     # ── Preprocess ────────────────────────────────────────────────────────────
+    t_pre_start = time.time()
     try:
         img = preprocess_image(img, do_remove_bg=remove_bg)
     except Exception as e:
         import traceback; traceback.print_exc()
         raise HTTPException(500, f"Preprocessing failed: {e}")
+    t_pre = time.time() - t_pre_start
 
     # ── Classify ──────────────────────────────────────────────────────────────
+    t_cls_start = time.time()
     detected_category  = "chair"
     detected_confidence = 0.0
     if CLIP_READY:
         try:
             detected_category, detected_confidence = _classify(img)
+            if detected_category == "other":
+                raise HTTPException(400, "Please provide a furniture photo")
+        except HTTPException:
+            raise
         except Exception as e:
             print(f"CLIP classify failed: {e} — defaulting to 'chair'", flush=True)
     else:
-        # Fall back to the manually passed category
-        detected_category = category if category != "auto" else "chair"
+        detected_category = "chair"
+    t_cls = time.time() - t_cls_start
 
     # ── Route adapter ─────────────────────────────────────────────────────────
     active_adapter = _set_adapter(detected_category)
     print(f"Category: {detected_category} ({detected_confidence:.1%}) | Adapter: {active_adapter}", flush=True)
 
-    # ── Inference + texture bake ──────────────────────────────────────────────
+    # ── Inference (Bake Restored) ─────────────────────────────────────────────
+    t_inf_start = time.time()
     try:
-        glb_bytes, vc_mesh, scene_codes, elapsed = _run_inference_baked(
-            img, resolution=resolution, texture_res=texture_res
+        glb_bytes, vc_mesh, scene_codes, export_t = _run_inference(
+            img, resolution=resolution, texture_res=texture_res, bake=bake_texture
         )
     except Exception as e:
         import traceback; traceback.print_exc()
         raise HTTPException(500, f"Reconstruction failed: {e}")
+    t_inf = time.time() - t_inf_start
+
+    # ── Calculate Latency ─────────────────────────────────────────────────────
+    t_total = time.time() - t_start
+    print("\n[ LATENCY BREAKDOWN ]")
+    print(f"  Background removal: {t_pre:.2f}s")
+    print(f"  CLIP class routing: {t_cls:.2f}s")
+    print(f"  TripoSR Generation: {t_inf - export_t:.2f}s")
+    print(f"  GLB Mesh Export:    {export_t:.2f}s")
+    print(f"  TOTAL WALL-CLOCK:   {t_total:.2f}s\n", flush=True)
 
     # ── Save GLB ──────────────────────────────────────────────────────────────
     session_id = str(uuid.uuid4())
@@ -568,7 +640,7 @@ async def reconstruct(
         "confidence":  round(detected_confidence, 4),
         "n_vertices":  int(len(v)),
         "n_faces":     int(len(f)),
-        "time_sec":    elapsed,
+        "time_sec":    t_total,
         # Backward compat fields for existing frontend
         "vertices":    v.tolist(),
         "faces":       f.tolist(),

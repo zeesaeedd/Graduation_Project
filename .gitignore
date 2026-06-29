@@ -28,12 +28,14 @@ datasets/
 output/
 outputs/
 
-# Model weights and adapters
+# Model weights, adapters, and engines
 *.pth
 *.ckpt
 *.safetensors
 *.h5
 *.pt
+*.onnx
+*.engine
 
 # Generated 3D assets
 *.glb

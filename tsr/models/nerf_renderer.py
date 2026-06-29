@@ -60,7 +60,7 @@ class TriplaneNeRFRenderer(BaseModule):
             )
             out: torch.Tensor = F.grid_sample(
                 rearrange(triplane, "Np Cp Hp Wp -> Np Cp Hp Wp", Np=3),
-                rearrange(indices2D, "Np N Nd -> Np () N Nd", Np=3),
+                rearrange(indices2D, "Np N Nd -> Np () N Nd", Np=3).to(dtype=triplane.dtype),
                 align_corners=False,
                 mode="bilinear",
             )
@@ -71,6 +71,9 @@ class TriplaneNeRFRenderer(BaseModule):
             else:
                 raise NotImplementedError
 
+            # Cast out to match decoder weights (important for FP16 weights mode)
+            decoder_dtype = next(decoder.parameters()).dtype
+            out = out.to(dtype=decoder_dtype)
             net_out: Dict[str, torch.Tensor] = decoder(out)
             return net_out
 
